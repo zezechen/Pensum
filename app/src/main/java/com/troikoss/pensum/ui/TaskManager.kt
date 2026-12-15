@@ -26,11 +26,14 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.troikoss.pensum.utils.ProcessItem
 import com.troikoss.pensum.utils.SortColumn
 import com.troikoss.pensum.utils.fetchProcesses
+import com.troikoss.pensum.utils.loadColumns
 import com.troikoss.pensum.utils.processListGestures
+import com.troikoss.pensum.utils.saveColumns
 import com.troikoss.pensum.utils.shellExec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -54,11 +57,21 @@ fun TaskManager() {
                 Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
     )}
 
-    var colName    by remember { mutableStateOf(220.dp) }
-    var colState   by remember { mutableStateOf(90.dp) }
-    var colThreads by remember { mutableStateOf(80.dp) }
-    var colCpu     by remember { mutableStateOf(80.dp) }
-    var colMemory  by remember { mutableStateOf(100.dp) }
+    var columns        by remember { mutableStateOf(loadColumns(context)) }
+    var showColumnMenu by remember { mutableStateOf(false) }
+    val widths = remember {
+        mutableStateMapOf<SortColumn, Dp>().apply {
+            SortColumn.entries.forEach { put(it, defaultColumnWidth(it)) }
+        }
+    }
+
+    // If the column currently used for sorting is hidden, fall back to sorting by Name
+    LaunchedEffect(columns) {
+        if (columns.none { it.visible && it.id == sortColumn }) {
+            sortColumn = SortColumn.NAME
+            sortAscending = true
+        }
+    }
 
     var mousePosition by remember { mutableStateOf<Offset?>(null) }
     val itemPositions = remember { mutableStateMapOf<Int, Rect>() }
@@ -139,16 +152,7 @@ fun TaskManager() {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Pensum", fontWeight = FontWeight.SemiBold) },
-                navigationIcon = {
-                    Icon(
-                        Icons.Default.Build,
-                        contentDescription = null,
-                        modifier = Modifier.padding(start = 12.dp),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                },
-                actions = {
+                title = {
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
@@ -163,9 +167,9 @@ fun TaskManager() {
                         },
                         singleLine = true,
                         modifier = Modifier
-                            .width(200.dp)
-                            .height(48.dp) // Keep it compact
-                            .padding(end = 16.dp),
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .padding(end = 4.dp),
                         textStyle = MaterialTheme.typography.bodyMedium,
                         shape = RoundedCornerShape(24.dp),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -175,6 +179,32 @@ fun TaskManager() {
                             focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant
                         )
                     )
+                },
+                actions = {
+                    Box {
+                        IconButton(onClick = { showColumnMenu = true }) {
+                            Icon(Icons.Default.Settings, contentDescription = "Column settings")
+                        }
+                        ColumnSettingsMenu(
+                            expanded = showColumnMenu,
+                            columns = columns,
+                            onDismiss = { showColumnMenu = false },
+                            onToggle = { id ->
+                                if (id != SortColumn.NAME) {
+                                    val updated = columns.map {
+                                        if (it.id == id) it.copy(visible = !it.visible) else it
+                                    }
+                                    columns = updated
+                                    saveColumns(context, updated)
+                                }
+                            },
+                            onMove = { from, to ->
+                                val updated = columns.toMutableList().apply { add(to, removeAt(from)) }
+                                columns = updated
+                                saveColumns(context, updated)
+                            }
+                        )
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface
@@ -211,7 +241,13 @@ fun TaskManager() {
                     val configuration = LocalConfiguration.current
                     val screenWidth = configuration.screenWidthDp.dp
 
-                    val dividerWidth = maxOf(screenWidth, 574.dp)
+                    val visibleColumns = columns.filter { it.visible }
+                    val tableWidth = (
+                        visibleColumns.sumOf {
+                            (widths[it.id] ?: defaultColumnWidth(it.id)).value.toDouble()
+                        } + visibleColumns.size
+                        ).toFloat()
+                    val dividerWidth = maxOf(screenWidth, tableWidth.dp)
 
                     Column(
                         modifier = Modifier
@@ -247,20 +283,16 @@ fun TaskManager() {
                             }
                     ) {
                         ProcessTableHeader(
+                            columns       = columns,
+                            widths        = widths,
                             sortColumn    = sortColumn,
                             sortAscending = sortAscending,
                             totalCpuPct   = totalCpu,
                             totalMemPct   = memPercent,
-                            colName       = colName,
-                            colState      = colState,
-                            colThreads    = colThreads,
-                            colCpu        = colCpu,
-                            colMemory     = colMemory,
-                            onResizeName    = { colName    = (colName    + it).coerceAtLeast(60.dp) },
-                            onResizeState   = { colState   = (colState   + it).coerceAtLeast(60.dp) },
-                            onResizeThreads = { colThreads = (colThreads + it).coerceAtLeast(40.dp) },
-                            onResizeCpu     = { colCpu     = (colCpu     + it).coerceAtLeast(50.dp) },
-                            onResizeMemory  = { colMemory  = (colMemory  + it).coerceAtLeast(60.dp) },
+                            onResize = { col, delta ->
+                                val current = widths[col] ?: defaultColumnWidth(col)
+                                widths[col] = (current + delta).coerceAtLeast(columnMinWidth(col))
+                            },
                             onSort = { col ->
                                 if (sortColumn == col) sortAscending = !sortAscending
                                 else { sortColumn = col; sortAscending = false }
@@ -291,11 +323,8 @@ fun TaskManager() {
                                         CategoryHeader(
                                             text = category,
                                             count = itemsInCategory.size,
-                                            colName = colName,
-                                            colState = colState,
-                                            colThreads = colThreads,
-                                            colCpu = colCpu,
-                                            colMemory = colMemory
+                                            columns = columns,
+                                            widths = widths
                                         )
                                     }
                                 }
@@ -347,11 +376,8 @@ fun TaskManager() {
                                                     }
                                                 }
                                             },
-                                            colName = colName,
-                                            colState = colState,
-                                            colThreads = colThreads,
-                                            colCpu = colCpu,
-                                            colMemory = colMemory,
+                                            columns = columns,
+                                            widths = widths,
                                             onClick = {
                                                 selectedPid = if (selectedPid == mainProcess.pid) null else mainProcess.pid
                                                 focusRequester.requestFocus()
@@ -389,11 +415,8 @@ fun TaskManager() {
                                                         }
                                                     }
                                                 },
-                                                colName = colName,
-                                                colState = colState,
-                                                colThreads = colThreads,
-                                                colCpu = colCpu,
-                                                colMemory = colMemory,
+                                                columns = columns,
+                                                widths = widths,
                                                 onClick = {
                                                     selectedPid = if (selectedPid == subProcess.pid) null else subProcess.pid
                                                     focusRequester.requestFocus()

@@ -15,3 +15,6 @@ data class ProcessItem(
 )
 
 enum class SortColumn { NAME, STATE, THREADS, CPU, MEMORY }
+
+/** Order of this list is the column order shown in the table. */
+data class ColumnConfig(val id: SortColumn, val visible: Boolean = true)

@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.troikoss.pensum.utils.ColumnConfig
 import com.troikoss.pensum.utils.ProcessItem
 import com.troikoss.pensum.utils.SortColumn
 
@@ -81,27 +82,35 @@ fun ActionBar(hasSelection: Boolean, onEndTask: () -> Unit) {
 
 @Composable
 fun ProcessTableHeader(
+    columns: List<ColumnConfig>,
+    widths: Map<SortColumn, Dp>,
     sortColumn: SortColumn, sortAscending: Boolean,
     totalCpuPct: Float, totalMemPct: Float,
-    colName: Dp, colState: Dp, colThreads: Dp, colCpu: Dp, colMemory: Dp,
-    onResizeName: (Dp) -> Unit, onResizeState: (Dp) -> Unit,
-    onResizeThreads: (Dp) -> Unit, onResizeCpu: (Dp) -> Unit,
-    onResizeMemory: (Dp) -> Unit,
+    onResize: (SortColumn, Dp) -> Unit,
     onSort: (SortColumn) -> Unit
 ) {
     Row(Modifier.height(50.dp)) {
-        HeaderCell("Name",    null,                             Modifier.width(colName),    SortColumn.NAME,    sortColumn, sortAscending, onSort)
-        VerticalResizeHandle(onResize = onResizeName)
-        HeaderCell("Memory",  "%.0f%%".format(totalMemPct),    Modifier.width(colMemory),  SortColumn.MEMORY,  sortColumn, sortAscending, onSort)
-        VerticalResizeHandle(onResize = onResizeMemory)
-        HeaderCell("CPU",     "%.0f%%".format(totalCpuPct),    Modifier.width(colCpu),     SortColumn.CPU,     sortColumn, sortAscending, onSort)
-        VerticalResizeHandle(onResize = onResizeCpu)
-        HeaderCell("State",   null,                             Modifier.width(colState),   SortColumn.STATE,   sortColumn, sortAscending, onSort)
-        VerticalResizeHandle(onResize = onResizeState)
-        HeaderCell("Threads", null,                             Modifier.width(colThreads), SortColumn.THREADS, sortColumn, sortAscending, onSort)
-        VerticalResizeHandle(onResize = onResizeThreads)
+        columns.filter { it.visible }.forEach { column ->
+            HeaderCell(
+                label       = columnLabel(column.id),
+                subtitle    = headerSubtitle(column.id, totalCpuPct, totalMemPct),
+                modifier    = Modifier.width(widths[column.id] ?: defaultColumnWidth(column.id)),
+                column      = column.id,
+                sortColumn  = sortColumn,
+                sortAscending = sortAscending,
+                onSort      = onSort
+            )
+            VerticalResizeHandle(onResize = { delta -> onResize(column.id, delta) })
+        }
     }
 }
+
+private fun headerSubtitle(column: SortColumn, totalCpuPct: Float, totalMemPct: Float): String? =
+    when (column) {
+        SortColumn.CPU -> "%.0f%%".format(totalCpuPct)
+        SortColumn.MEMORY -> "%.0f%%".format(totalMemPct)
+        else -> null
+    }
 
 @Composable
 fun HeaderCell(
@@ -158,22 +167,18 @@ fun HeaderCell(
 
 @Composable
 fun ProcessRow(
-    process: ProcessItem, isSelected: Boolean,
+    process: ProcessItem,
+    columns: List<ColumnConfig>,
+    widths: Map<SortColumn, Dp>,
+    isSelected: Boolean,
     isHovered: Boolean,
     modifier: Modifier = Modifier,
-    colName: Dp, colState: Dp, colThreads: Dp, colCpu: Dp, colMemory: Dp,
     onClick: () -> Unit,
     isHeader: Boolean = false,
     isSubProcess: Boolean = false,
     isExpanded: Boolean = false,
     onExpandToggle: () -> Unit = {},
 ) {
-    val context = LocalContext.current
-    val appIcon = remember(process.packageName) {
-        try { context.packageManager.getApplicationIcon(process.packageName.substringBefore(":")) }
-        catch (_: PackageManager.NameNotFoundException) { null }
-    }
-
     Row(
         modifier = modifier
             .background(
@@ -187,64 +192,81 @@ fun ProcessRow(
             .height(32.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.width(colName).padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-
-            // 1. Indent sub-processes
-            if (isSubProcess) Spacer(Modifier.width(24.dp))
-
-            // 2. Show Expand/Collapse Icon
-            if (isHeader) {
-                Icon(
-                    imageVector = if (isExpanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowRight,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp).clickable { onExpandToggle() },
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else if (!isSubProcess) {
-                // Keep alignment for single processes
-                Spacer(Modifier.width(16.dp))
+        columns.filter { it.visible }.forEach { column ->
+            val width = widths[column.id] ?: defaultColumnWidth(column.id)
+            when (column.id) {
+                SortColumn.NAME -> ProcessNameCell(process, width, isHeader, isSubProcess, isExpanded, onExpandToggle)
+                SortColumn.MEMORY -> HeatCell(process.memoryMb, 512f, "%.0f MB".format(process.memoryMb), Modifier.width(width))
+                SortColumn.CPU -> HeatCell(process.cpuPercent, 100f, "%.1f%%".format(process.cpuPercent), Modifier.width(width))
+                SortColumn.STATE -> ProcessStateCell(process, width)
+                SortColumn.THREADS -> DataCell(process.threads.toString(), Modifier.width(width))
             }
+            VerticalDivider()
+        }
+    }
+}
 
+@Composable
+private fun ProcessNameCell(
+    process: ProcessItem,
+    width: Dp,
+    isHeader: Boolean,
+    isSubProcess: Boolean,
+    isExpanded: Boolean,
+    onExpandToggle: () -> Unit
+) {
+    val context = LocalContext.current
+    val appIcon = remember(process.packageName) {
+        try { context.packageManager.getApplicationIcon(process.packageName.substringBefore(":")) }
+        catch (_: PackageManager.NameNotFoundException) { null }
+    }
 
-            if (appIcon != null) {
-                AsyncImage(model = appIcon, contentDescription = null,
-                    modifier = Modifier.size(20.dp).clip(RoundedCornerShape(4.dp)))
-            } else {
-                Icon(Icons.Default.Settings, contentDescription = null,
-                    modifier = Modifier.size(20.dp).clip(RoundedCornerShape(4.dp)),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+    Row(
+        modifier = Modifier.width(width).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // 1. Indent sub-processes
+        if (isSubProcess) Spacer(Modifier.width(24.dp))
 
-            Text(
-                text = if (isSubProcess) process.packageName.substringAfter(":") else process.name,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        // 2. Show Expand/Collapse Icon
+        if (isHeader) {
+            Icon(
+                imageVector = if (isExpanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowRight,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp).clickable { onExpandToggle() },
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-
+        } else if (!isSubProcess) {
+            // Keep alignment for single processes
+            Spacer(Modifier.width(16.dp))
         }
-        VerticalDivider()
 
-        HeatCell(process.memoryMb, 512f, "%.0f MB".format(process.memoryMb), Modifier.width(colMemory))
-        VerticalDivider()
-
-        HeatCell(process.cpuPercent, 100f, "%.1f%%".format(process.cpuPercent), Modifier.width(colCpu))
-        VerticalDivider()
-
-        Box(modifier = Modifier.width(colState).padding(horizontal = 12.dp),
-            contentAlignment = Alignment.CenterStart) {
-            Text(process.state, style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (appIcon != null) {
+            AsyncImage(model = appIcon, contentDescription = null,
+                modifier = Modifier.size(20.dp).clip(RoundedCornerShape(4.dp)))
+        } else {
+            Icon(Icons.Default.Settings, contentDescription = null,
+                modifier = Modifier.size(20.dp).clip(RoundedCornerShape(4.dp)),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        VerticalDivider()
 
-        DataCell(process.threads.toString(), Modifier.width(colThreads))
-        VerticalDivider()
+        Text(
+            text = if (isSubProcess) process.packageName.substringAfter(":") else process.name,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun ProcessStateCell(process: ProcessItem, width: Dp) {
+    Box(modifier = Modifier.width(width).padding(horizontal = 12.dp),
+        contentAlignment = Alignment.CenterStart) {
+        Text(process.state, style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -363,11 +385,8 @@ fun VerticalResizeHandle(
 fun CategoryHeader(
     text: String,
     count: Int,
-    colName: Dp,
-    colState: Dp,
-    colThreads: Dp,
-    colCpu: Dp,
-    colMemory: Dp
+    columns: List<ColumnConfig>,
+    widths: Map<SortColumn, Dp>
 ) {
     Row(
         modifier = Modifier
@@ -375,39 +394,29 @@ fun CategoryHeader(
             .height(32.dp), // Match the height of ProcessRow for consistency
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // First Column (Name)
-        Row(
-            modifier = Modifier.width(colName).padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = "$text ($count)",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Bold,
-                overflow = TextOverflow.Ellipsis,
-                maxLines = 1
-            )
+        columns.filter { it.visible }.forEach { column ->
+            val width = widths[column.id] ?: defaultColumnWidth(column.id)
+            if (column.id == SortColumn.NAME) {
+                // First Column (Name)
+                Row(
+                    modifier = Modifier.width(width).padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "$text ($count)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        overflow = TextOverflow.Ellipsis,
+                        maxLines = 1
+                    )
+                }
+            } else {
+                // Empty cell, keeps the columns aligned with ProcessRow
+                Box(modifier = Modifier.width(width))
+            }
+            VerticalDivider()
         }
-
-        // Match the dividers used in ProcessRow
-        VerticalDivider()
-
-        // Empty Memory Column
-        Box(modifier = Modifier.width(colMemory))
-        VerticalDivider()
-
-        // Empty CPU Column
-        Box(modifier = Modifier.width(colCpu))
-        VerticalDivider()
-
-        // Empty State Column
-        Box(modifier = Modifier.width(colState))
-        VerticalDivider()
-
-        // Empty Threads Column
-        Box(modifier = Modifier.width(colThreads))
-        VerticalDivider()
     }
 }
