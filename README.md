@@ -1,3 +1,14 @@
+> **This is a fork.** Original project: [troikoss/Pensum](https://github.com/troikoss/Pensum) by [@troikoss](https://github.com/troikoss).
+> This fork is maintained at [zezechen/Pensum](https://github.com/zezechen/Pensum).
+> Licensed under GPLv3 — see [LICENSE](LICENSE). Original copyright notices are preserved.
+
+## Changes in this fork
+
+- Table column order changed to: Name / Memory / CPU / State / Threads
+- Debug APKs built automatically by GitHub Actions and published to [Releases](https://github.com/zezechen/Pensum/releases)
+
+---
+
 Pensum is a Windows-style Task Manager for Android, built specifically for power users in desktop environments.
 
 Note: This project is semi-vibecoded.
