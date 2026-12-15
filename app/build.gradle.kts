@@ -24,8 +24,8 @@ android {
         applicationId = "com.troikoss.pensum"
         minSdk = 24
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.1.0-beta"
+        versionCode = 11
+        versionName = "0.1.1-beta"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

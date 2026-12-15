@@ -5,18 +5,13 @@
 ## Changes in this fork
 
 - Table column order changed to: Name / Memory / CPU / State / Threads
+- Column settings panel: reorder columns by dragging the handle, toggle visibility with a switch (Name is always visible, settings persist across restarts)
+- Top bar simplified to search box + column settings button
 - Debug APKs built automatically by GitHub Actions and published to [Releases](https://github.com/zezechen/Pensum/releases)
 
 ---
 
 Pensum is a Windows-style Task Manager for Android, built specifically for power users in desktop environments.
-
-Note: This project is semi-vibecoded.
-
-
-https://github.com/user-attachments/assets/ba174c47-4fcf-4d94-9631-6925f5dde241
-
-[!["Buy Me A Coffee"](https://www.buymeacoffee.com/assets/img/custom_images/orange_img.png)](https://www.buymeacoffee.com/troikoss)
 
 ## Features:
 Real-time Monitoring: Live updates of CPU and RAM consumption across system and user processes.
@@ -33,7 +28,7 @@ Resource History: Real-time system resource graphs (CPU/RAM history).
 
 ## How to install:
 
-1- Install the app from the [Releases](https://github.com/troikoss/Pensum/releases).
+1- Install the app from the Releases.
 
 2- Install [Shizuku](https://shizuku.rikka.app)
 
