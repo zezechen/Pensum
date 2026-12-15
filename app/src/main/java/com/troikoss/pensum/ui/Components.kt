@@ -92,14 +92,14 @@ fun ProcessTableHeader(
     Row(Modifier.height(50.dp)) {
         HeaderCell("Name",    null,                             Modifier.width(colName),    SortColumn.NAME,    sortColumn, sortAscending, onSort)
         VerticalResizeHandle(onResize = onResizeName)
+        HeaderCell("Memory",  "%.0f%%".format(totalMemPct),    Modifier.width(colMemory),  SortColumn.MEMORY,  sortColumn, sortAscending, onSort)
+        VerticalResizeHandle(onResize = onResizeMemory)
+        HeaderCell("CPU",     "%.0f%%".format(totalCpuPct),    Modifier.width(colCpu),     SortColumn.CPU,     sortColumn, sortAscending, onSort)
+        VerticalResizeHandle(onResize = onResizeCpu)
         HeaderCell("State",   null,                             Modifier.width(colState),   SortColumn.STATE,   sortColumn, sortAscending, onSort)
         VerticalResizeHandle(onResize = onResizeState)
         HeaderCell("Threads", null,                             Modifier.width(colThreads), SortColumn.THREADS, sortColumn, sortAscending, onSort)
         VerticalResizeHandle(onResize = onResizeThreads)
-        HeaderCell("CPU",     "%.0f%%".format(totalCpuPct),    Modifier.width(colCpu),     SortColumn.CPU,     sortColumn, sortAscending, onSort)
-        VerticalResizeHandle(onResize = onResizeCpu)
-        HeaderCell("Memory",  "%.0f%%".format(totalMemPct),    Modifier.width(colMemory),  SortColumn.MEMORY,  sortColumn, sortAscending, onSort)
-        VerticalResizeHandle(onResize = onResizeMemory)
     }
 }
 
@@ -229,6 +229,12 @@ fun ProcessRow(
         }
         VerticalDivider()
 
+        HeatCell(process.memoryMb, 512f, "%.0f MB".format(process.memoryMb), Modifier.width(colMemory))
+        VerticalDivider()
+
+        HeatCell(process.cpuPercent, 100f, "%.1f%%".format(process.cpuPercent), Modifier.width(colCpu))
+        VerticalDivider()
+
         Box(modifier = Modifier.width(colState).padding(horizontal = 12.dp),
             contentAlignment = Alignment.CenterStart) {
             Text(process.state, style = MaterialTheme.typography.bodySmall,
@@ -238,10 +244,6 @@ fun ProcessRow(
         VerticalDivider()
 
         DataCell(process.threads.toString(), Modifier.width(colThreads))
-        VerticalDivider()
-        HeatCell(process.cpuPercent, 100f, "%.1f%%".format(process.cpuPercent), Modifier.width(colCpu))
-        VerticalDivider()
-        HeatCell(process.memoryMb, 512f, "%.0f MB".format(process.memoryMb), Modifier.width(colMemory))
         VerticalDivider()
     }
 }
@@ -392,20 +394,20 @@ fun CategoryHeader(
         // Match the dividers used in ProcessRow
         VerticalDivider()
 
-        // Empty State Column
-        Box(modifier = Modifier.width(colState))
-        VerticalDivider()
-
-        // Empty Threads Column
-        Box(modifier = Modifier.width(colThreads))
+        // Empty Memory Column
+        Box(modifier = Modifier.width(colMemory))
         VerticalDivider()
 
         // Empty CPU Column
         Box(modifier = Modifier.width(colCpu))
         VerticalDivider()
 
-        // Empty Memory Column
-        Box(modifier = Modifier.width(colMemory))
+        // Empty State Column
+        Box(modifier = Modifier.width(colState))
+        VerticalDivider()
+
+        // Empty Threads Column
+        Box(modifier = Modifier.width(colThreads))
         VerticalDivider()
     }
 }
