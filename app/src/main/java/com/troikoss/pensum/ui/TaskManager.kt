@@ -296,6 +296,8 @@ fun TaskManager() {
                             onSort = { col ->
                                 if (sortColumn == col) sortAscending = !sortAscending
                                 else { sortColumn = col; sortAscending = false }
+                                // Jump back to the first row after re-sorting
+                                coroutineScope.launch { lazyListState.scrollToItem(0) }
                             }
                         )
 
