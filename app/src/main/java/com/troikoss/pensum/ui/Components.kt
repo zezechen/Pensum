@@ -2,16 +2,19 @@ package com.troikoss.pensum.ui
 
 import android.content.pm.PackageManager
 import android.view.PointerIcon
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,12 +35,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -52,6 +58,7 @@ import coil.compose.AsyncImage
 import com.troikoss.pensum.utils.ColumnConfig
 import com.troikoss.pensum.utils.ProcessItem
 import com.troikoss.pensum.utils.SortColumn
+import kotlin.math.abs
 
 
 // --- Action bar ---
@@ -100,7 +107,10 @@ fun ProcessTableHeader(
                 sortAscending = sortAscending,
                 onSort      = onSort
             )
-            VerticalResizeHandle(onResize = { delta -> onResize(column.id, delta) })
+            VerticalResizeHandle(
+                onResize = { delta -> onResize(column.id, delta) },
+                onTap = { onSort(column.id) }
+            )
         }
     }
 }
@@ -118,49 +128,68 @@ fun HeaderCell(
     column: SortColumn, sortColumn: SortColumn, sortAscending: Boolean, onSort: (SortColumn) -> Unit
 ) {
     val isActive = sortColumn == column
-    // TRUE for both Name and State columns!
     val isLeftAligned = column == SortColumn.NAME || column == SortColumn.STATE
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
 
     Column(
         modifier = modifier
-            .clickable { onSort(column) }
+            .fillMaxHeight()
+            .background(
+                when {
+                    isHovered -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                    isActive  -> MaterialTheme.colorScheme.primary.copy(alpha = 0.06f)
+                    else      -> Color.Transparent
+                }
+            )
+            .pointerHoverIcon(androidx.compose.ui.input.pointer.PointerIcon.Hand)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current
+            ) { onSort(column) }
             .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
         horizontalAlignment = if (isLeftAligned) Alignment.Start else Alignment.End
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 20.dp),
-            horizontalArrangement = if (isLeftAligned) Arrangement.Center else Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (isLeftAligned) {
-                if (isActive) {
-                    Icon(
-                        imageVector = if (sortAscending) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                        contentDescription = "Sort Direction", modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else { Spacer(modifier = Modifier.size(16.dp)) }
-            } else {
-                if (isActive) {
-                    Icon(
-                        imageVector = if (sortAscending) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                        contentDescription = "Sort Direction", modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else { Spacer(modifier = Modifier.size(16.dp)) }
-
-                if (subtitle != null) {
-                    Text(text = subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
-                }
-            }
+        if (subtitle != null) {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        } else {
+            Spacer(Modifier.height(0.dp))
         }
-        Text(
-            text = label, style = MaterialTheme.typography.bodySmall,
-            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 2.dp)
-        )
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            if (!isLeftAligned && isActive) SortArrow(sortAscending)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            if (isLeftAligned && isActive) SortArrow(sortAscending)
+        }
     }
+}
+
+@Composable
+private fun SortArrow(ascending: Boolean) {
+    Icon(
+        imageVector = if (ascending) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+        contentDescription = if (ascending) "Sorted ascending" else "Sorted descending",
+        modifier = Modifier.size(16.dp),
+        tint = MaterialTheme.colorScheme.primary
+    )
 }
 
 // --- Process row ---
@@ -326,11 +355,14 @@ fun DataCell(text: String, modifier: Modifier) {
 @Composable
 fun VerticalResizeHandle(
     onResize: (Dp) -> Unit,
+    onTap: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     contentAlignment: Alignment = Alignment.Center
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val currentOnResize by rememberUpdatedState(onResize)
+    val currentOnTap by rememberUpdatedState(onTap)
 
     val resizeIcon = remember(context) {
         androidx.compose.ui.input.pointer.PointerIcon(
@@ -346,27 +378,45 @@ fun VerticalResizeHandle(
                 val layoutWidth = 1.dp.roundToPx() // Matches standard VerticalDivider width
 
                 layout(layoutWidth, placeable.height) {
-                    // Center the 16dp touch area over the 1dp layout line
+                    // Center the touch area over the 1dp layout line
                     val xOffset = -(placeable.width - layoutWidth) / 2
                     placeable.place(xOffset, 0)
                 }
             }
-            // 2. But keep the actual touch target 16.dp wide so it's easy to grab
-            .width(16.dp)
+            // 2. Keep a comfortable grab target while forwarding non-drag taps to sort
+            .width(12.dp)
             .pointerHoverIcon(resizeIcon)
-            .pointerInput(onResize) {
+            .pointerInput(Unit) {
+                val touchSlop = viewConfiguration.touchSlop
                 awaitEachGesture {
                     val down = awaitFirstDown()
-                    down.consume()
+                    var dragging = false
+                    var cancelled = false
+                    var accumulatedDx = 0f
+                    var accumulatedDy = 0f
                     while (true) {
                         val event = awaitPointerEvent()
-                        val dragChange = event.changes.firstOrNull() ?: break
-                        if (!dragChange.pressed) break
-                        val deltaPx = dragChange.positionChange().x
-                        if (deltaPx != 1f) {
-                            val deltaDp = with(density) { deltaPx.toDp() }
-                            onResize(deltaDp)
-                            dragChange.consume()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            if (!dragging && !cancelled && !change.isConsumed && change.changedToUp()) {
+                                currentOnTap?.invoke()
+                            }
+                            break
+                        }
+                        val delta = change.positionChange()
+                        if (!dragging) {
+                            accumulatedDx += delta.x
+                            accumulatedDy += delta.y
+                            if (abs(accumulatedDx) >= touchSlop) {
+                                dragging = true
+                                currentOnResize(with(density) { accumulatedDx.toDp() })
+                                change.consume()
+                            } else if (abs(accumulatedDy) >= touchSlop) {
+                                cancelled = true
+                            }
+                        } else if (delta.x != 0f) {
+                            currentOnResize(with(density) { delta.x.toDp() })
+                            change.consume()
                         }
                     }
                 }

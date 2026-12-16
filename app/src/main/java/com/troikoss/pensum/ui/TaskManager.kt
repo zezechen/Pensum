@@ -111,39 +111,36 @@ fun TaskManager() {
         selectedPid = null // Clear selection after killing
     }
 
-    val filtered = processes
-        .filter { it.name.contains(searchQuery, ignoreCase = true) }
-        .sortedWith { a, b ->
-            if (sortColumn == SortColumn.NAME) {
-                // 1. Always keep Category order consistent (Apps -> Background -> Android)
-                // We usually don't want "Android processes" at the very top of the screen
-                fun getWeight(i: ProcessItem) = when {
-                    i.isRecentTask -> 0
-                    !i.isSystem -> 1
-                    else -> 2
-                }
-
-                val weightCompare = getWeight(a).compareTo(getWeight(b))
-
-                if (weightCompare != 0) {
-                    weightCompare // Categories always stay in 0, 1, 2 order
-                } else {
-                    // 2. Sort by name WITHIN the category, respecting the toggle
-                    val nameCompare = a.name.compareTo(b.name, ignoreCase = true)
-                    if (sortAscending) nameCompare else -nameCompare
-                }
-            } else {
-                // 3. Sorting for other columns (CPU, Memory, etc.)
-                val r = when (sortColumn) {
-                    SortColumn.STATE   -> a.state.compareTo(b.state, ignoreCase = true)
-                    SortColumn.THREADS -> a.threads.compareTo(b.threads)
-                    SortColumn.CPU     -> a.cpuPercent.compareTo(b.cpuPercent)
-                    SortColumn.MEMORY  -> a.memoryMb.compareTo(b.memoryMb)
-                    else -> 0
-                }
-                if (sortAscending) r else -r
-            }
+    val categorizedGroups = remember(processes, searchQuery, sortColumn, sortAscending) {
+        val comparator = Comparator<ProcessItem> { a, b ->
+            compareProcesses(a, b, sortColumn, sortAscending)
         }
+        val byCategory = processes
+            .filter { it.name.contains(searchQuery, ignoreCase = true) }
+            .groupBy(::categoryOf)
+
+        CATEGORY_ORDER.mapNotNull { category ->
+            val itemsInCategory = byCategory[category] ?: return@mapNotNull null
+            val groups = itemsInCategory
+                .groupBy { if (it.uid >= 0) it.uid else -it.pid }
+                .map { (groupKey, procs) ->
+                    val sortedMembers = procs.sortedWith(comparator)
+                    val main = procs.maxByOrNull { it.memoryMb } ?: procs.first()
+                    val summary = if (procs.size == 1) main else main.copy(
+                        cpuPercent = procs.sumOf { it.cpuPercent.toDouble() }.toFloat(),
+                        memoryMb = procs.sumOf { it.memoryMb.toDouble() }.toFloat(),
+                        threads = procs.sumOf { it.threads }
+                    )
+                    ProcessGroup(groupKey, summary, sortedMembers)
+                }
+                .sortedWith(compareBy(comparator) { it.summary })
+            category to groups
+        }
+    }
+
+    val orderedProcesses = remember(categorizedGroups) {
+        categorizedGroups.flatMap { (_, groups) -> groups.map { it.summary } }
+    }
 
     val expandedGroups = remember { mutableStateOf(setOf<Int>()) }
 
@@ -255,7 +252,7 @@ fun TaskManager() {
                             .weight(1f)
                             .fillMaxWidth()
                             .processListGestures(
-                                filtered = filtered,
+                                filtered = orderedProcesses,
                                 selectedPid = selectedPid,
                                 onSelectionChange = { selectedPid = it },
                                 lazyListState = lazyListState,
@@ -294,9 +291,12 @@ fun TaskManager() {
                                 widths[col] = (current + delta).coerceAtLeast(columnMinWidth(col))
                             },
                             onSort = { col ->
-                                if (sortColumn == col) sortAscending = !sortAscending
-                                else { sortColumn = col; sortAscending = false }
-                                // Jump back to the first row after re-sorting
+                                if (sortColumn == col) {
+                                    sortAscending = !sortAscending
+                                } else {
+                                    sortColumn = col
+                                    sortAscending = defaultSortAscending(col)
+                                }
                                 coroutineScope.launch { lazyListState.scrollToItem(0) }
                             }
                         )
@@ -304,50 +304,22 @@ fun TaskManager() {
                         HorizontalDivider(modifier = Modifier.width(dividerWidth))
 
                         LazyColumn(state = lazyListState) {
-                            // 1. Group the filtered list by Category (Apps/Background/Android)
-                            val categoryGroups = if (sortColumn == SortColumn.NAME) {
-                                filtered.groupBy { item ->
-                                    when {
-                                        item.isRecentTask -> "Apps"
-                                        !item.isSystem -> "Background processes"
-                                        else -> "Android processes"
-                                    }
-                                }
-                            } else {
-                                mapOf("" to filtered)
-                            }
-
-                            categoryGroups.forEach { (category, itemsInCategory) ->
-
-                                // 2. Add Category Header
-                                if (category.isNotEmpty()) {
-                                    this@LazyColumn.item(key = category) {
-                                        CategoryHeader(
-                                            text = category,
-                                            count = itemsInCategory.size,
-                                            columns = columns,
-                                            widths = widths
-                                        )
-                                    }
+                            categorizedGroups.forEach { (category, groups) ->
+                                this@LazyColumn.item(key = category) {
+                                    CategoryHeader(
+                                        text = category,
+                                        count = groups.size,
+                                        columns = columns,
+                                        widths = widths
+                                    )
                                 }
 
-                                // 3. Sub-group items in this category by UID (User ID)
-                                val subGroups = itemsInCategory.groupBy { it.uid }
+                                groups.forEach { group ->
+                                    val isMultiProcess = group.members.size > 1
+                                    val isExpanded = expandedGroups.value.contains(group.groupKey)
+                                    val summary = group.summary
 
-                                subGroups.forEach { (uid, processesInUid) ->
-                                    val isMultiProcess = processesInUid.size > 1
-                                    val isExpanded = expandedGroups.value.contains(uid)
-
-                                    // The "Main" process for the header (usually the one with most memory)
-                                    val mainProcess = processesInUid.maxByOrNull { it.memoryMb } ?: processesInUid.first()
-
-                                    // 4. THE GROUP HEADER (OR SINGLE PROCESS)
-                                    this@LazyColumn.item(key = "group_header_${mainProcess.pid}") {
-                                        // Calculate totals for the whole app
-                                        val totalCpu = processesInUid.sumOf { it.cpuPercent.toDouble() }.toFloat()
-                                        val totalMem = processesInUid.sumOf { it.memoryMb.toDouble() }.toFloat()
-                                        val totalThreads = processesInUid.sumOf { it.threads }
-
+                                    this@LazyColumn.item(key = "group_${category}_${group.groupKey}") {
                                         var itemRect by remember { mutableStateOf<Rect?>(null) }
                                         val isHovered by remember(processes) {
                                             derivedStateOf {
@@ -359,17 +331,17 @@ fun TaskManager() {
                                         }
 
                                         ProcessRow(
-                                            process = mainProcess.copy(
-                                                cpuPercent = totalCpu,
-                                                memoryMb = totalMem,
-                                                threads = totalThreads
-                                            ),
-                                            isSelected = selectedPid == mainProcess.pid,
+                                            process = summary,
+                                            isSelected = selectedPid == summary.pid,
                                             isHovered = isHovered,
-                                            isHeader = isMultiProcess,         // New param for Chevron
-                                            isExpanded = isExpanded,           // New param for Chevron state
-                                            onExpandToggle = {                 // Logic to open/close
-                                                expandedGroups.value = if (isExpanded) expandedGroups.value - uid else expandedGroups.value + uid
+                                            isHeader = isMultiProcess,
+                                            isExpanded = isExpanded,
+                                            onExpandToggle = {
+                                                expandedGroups.value = if (isExpanded) {
+                                                    expandedGroups.value - group.groupKey
+                                                } else {
+                                                    expandedGroups.value + group.groupKey
+                                                }
                                             },
                                             modifier = Modifier.onGloballyPositioned { coords ->
                                                 containerCoordinates?.let { parent ->
@@ -381,7 +353,7 @@ fun TaskManager() {
                                             columns = columns,
                                             widths = widths,
                                             onClick = {
-                                                selectedPid = if (selectedPid == mainProcess.pid) null else mainProcess.pid
+                                                selectedPid = if (selectedPid == summary.pid) null else summary.pid
                                                 focusRequester.requestFocus()
                                             }
                                         )
@@ -392,9 +364,8 @@ fun TaskManager() {
                                         )
                                     }
 
-                                    // 5. THE SUB-PROCESSES (Only shown if expanded)
                                     if (isMultiProcess && isExpanded) {
-                                        this@LazyColumn.items(processesInUid, key = { "sub_${it.pid}" }) { subProcess ->
+                                        this@LazyColumn.items(group.members, key = { "sub_${it.pid}" }) { subProcess ->
                                             var itemRect by remember { mutableStateOf<Rect?>(null) }
                                             val isHovered by remember(processes) {
                                                 derivedStateOf {
@@ -446,4 +417,40 @@ fun TaskManager() {
             )
         }
     }
+}
+
+private val CATEGORY_ORDER = listOf("Apps", "Background processes", "Android processes")
+
+private data class ProcessGroup(
+    val groupKey: Int,
+    val summary: ProcessItem,
+    val members: List<ProcessItem>
+)
+
+private fun defaultSortAscending(column: SortColumn): Boolean =
+    column == SortColumn.NAME || column == SortColumn.STATE
+
+private fun categoryOf(item: ProcessItem): String = when {
+    item.isRecentTask -> "Apps"
+    !item.isSystem -> "Background processes"
+    else -> "Android processes"
+}
+
+private fun compareProcesses(
+    a: ProcessItem,
+    b: ProcessItem,
+    sortColumn: SortColumn,
+    sortAscending: Boolean
+): Int {
+    val primary = when (sortColumn) {
+        SortColumn.NAME    -> a.name.compareTo(b.name, ignoreCase = true)
+        SortColumn.STATE   -> a.state.compareTo(b.state, ignoreCase = true)
+        SortColumn.THREADS -> a.threads.compareTo(b.threads)
+        SortColumn.CPU     -> a.cpuPercent.compareTo(b.cpuPercent)
+        SortColumn.MEMORY  -> a.memoryMb.compareTo(b.memoryMb)
+    }
+    val directed = if (sortAscending) primary else -primary
+    if (directed != 0) return directed
+    val byName = a.name.compareTo(b.name, ignoreCase = true)
+    return if (byName != 0) byName else a.pid.compareTo(b.pid)
 }
