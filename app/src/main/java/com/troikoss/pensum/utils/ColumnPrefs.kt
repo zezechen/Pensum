@@ -4,14 +4,10 @@ import android.content.Context
 
 private const val PREFS_NAME = "pensum_columns"
 private const val KEY_COLUMNS = "columns"
+private const val KEY_SORT_COLUMN = "sort_column"
+private const val KEY_SORT_ASCENDING = "sort_ascending"
 
-val defaultColumns: List<ColumnConfig> = listOf(
-    ColumnConfig(SortColumn.NAME),
-    ColumnConfig(SortColumn.MEMORY),
-    ColumnConfig(SortColumn.CPU),
-    ColumnConfig(SortColumn.STATE),
-    ColumnConfig(SortColumn.THREADS)
-)
+val defaultColumns: List<ColumnConfig> = SortColumn.entries.map { ColumnConfig(it) }
 
 fun loadColumns(context: Context): List<ColumnConfig> {
     val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -33,4 +29,24 @@ fun saveColumns(context: Context, columns: List<ColumnConfig>) {
     val raw = columns.joinToString(",") { "${it.id.name}:${if (it.visible) 1 else 0}" }
     context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         .edit().putString(KEY_COLUMNS, raw).apply()
+}
+
+fun loadSortState(context: Context): Pair<SortColumn, Boolean> {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val colName = prefs.getString(KEY_SORT_COLUMN, null)
+    val col = SortColumn.entries.firstOrNull { it.name == colName } ?: SortColumn.NAME
+    val asc = if (col == SortColumn.CPU || col == SortColumn.MEMORY) {
+        false
+    } else {
+        prefs.getBoolean(KEY_SORT_ASCENDING, true)
+    }
+    return col to asc
+}
+
+fun saveSortState(context: Context, column: SortColumn, ascending: Boolean) {
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putString(KEY_SORT_COLUMN, column.name)
+        .putBoolean(KEY_SORT_ASCENDING, ascending)
+        .apply()
 }

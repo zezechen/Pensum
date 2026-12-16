@@ -31,37 +31,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.troikoss.pensum.utils.ColumnConfig
 import com.troikoss.pensum.utils.SortColumn
 import kotlin.math.roundToInt
 
 private val COLUMN_ROW_HEIGHT = 48.dp
-
-fun columnLabel(column: SortColumn): String = when (column) {
-    SortColumn.NAME -> "Name"
-    SortColumn.STATE -> "State"
-    SortColumn.THREADS -> "Threads"
-    SortColumn.CPU -> "CPU"
-    SortColumn.MEMORY -> "Memory"
-}
-
-fun defaultColumnWidth(column: SortColumn): Dp = when (column) {
-    SortColumn.NAME -> 220.dp
-    SortColumn.MEMORY -> 100.dp
-    SortColumn.CPU -> 80.dp
-    SortColumn.STATE -> 90.dp
-    SortColumn.THREADS -> 80.dp
-}
-
-fun columnMinWidth(column: SortColumn): Dp = when (column) {
-    SortColumn.NAME -> 60.dp
-    SortColumn.MEMORY -> 60.dp
-    SortColumn.CPU -> 50.dp
-    SortColumn.STATE -> 60.dp
-    SortColumn.THREADS -> 40.dp
-}
 
 /**
  * Column settings popup: drag the handle on the left to reorder,
@@ -151,7 +126,7 @@ fun ColumnSettingsMenu(
                     }
 
                     Text(
-                        text = columnLabel(column.id),
+                        text = column.id.label,
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.weight(1f)
                     )

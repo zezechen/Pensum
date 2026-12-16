@@ -4,6 +4,9 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.troikoss.pensum.ui.TaskManager
 import com.troikoss.pensum.ui.theme.TaskManagerTheme
 import rikka.shizuku.Shizuku
@@ -14,59 +17,48 @@ class MainActivity : ComponentActivity() {
         private const val REQUEST_CODE = 1001
     }
 
+    private var shizukuReady by mutableStateOf(false)
+
     private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
-        checkShizukuPermission()
+        val granted = Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+        shizukuReady = granted
+        if (!granted && !Shizuku.shouldShowRequestPermissionRationale()) {
+            Shizuku.requestPermission(REQUEST_CODE)
+        }
     }
 
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
-        // Shizuku was killed — update UI state here if needed
+        shizukuReady = false
     }
 
     private val requestPermissionResultListener =
         Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
             if (requestCode == REQUEST_CODE) {
-                if (grantResult == PackageManager.PERMISSION_GRANTED) {
-                    // Permission granted
-                } else {
-                    // Permission denied
-                }
+                shizukuReady = grantResult == PackageManager.PERMISSION_GRANTED
             }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Register listeners BEFORE checking anything
+        shizukuReady = Shizuku.pingBinder() &&
+            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+
         Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
         Shizuku.addBinderDeadListener(binderDeadListener)
         Shizuku.addRequestPermissionResultListener(requestPermissionResultListener)
 
         setContent {
             TaskManagerTheme {
-                TaskManager()
+                TaskManager(shizukuReady = shizukuReady)
             }
         }
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        // Always clean up listeners
         Shizuku.removeBinderReceivedListener(binderReceivedListener)
         Shizuku.removeBinderDeadListener(binderDeadListener)
         Shizuku.removeRequestPermissionResultListener(requestPermissionResultListener)
-    }
-
-    private fun checkShizukuPermission() {
-        when {
-            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED -> {
-                // Ready to use Shizuku
-            }
-            Shizuku.shouldShowRequestPermissionRationale() -> {
-                // User denied before — show explanation UI
-            }
-            else -> {
-                Shizuku.requestPermission(REQUEST_CODE)
-            }
-        }
     }
 }

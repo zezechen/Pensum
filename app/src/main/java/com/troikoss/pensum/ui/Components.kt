@@ -55,10 +55,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.troikoss.pensum.utils.ColumnConfig
 import com.troikoss.pensum.utils.ProcessItem
 import com.troikoss.pensum.utils.SortColumn
 import kotlin.math.abs
+
+private val HEAT_STOPS = listOf(
+    Color(0xFFFFEB3B).copy(alpha = 0f),
+    Color(0xFFFFEB3B).copy(alpha = 0.4f),
+    Color(0xFFFF9800).copy(alpha = 0.4f),
+    Color(0xFFF44336).copy(alpha = 0.4f)
+)
 
 
 // --- Action bar ---
@@ -89,7 +95,7 @@ fun ActionBar(hasSelection: Boolean, onEndTask: () -> Unit) {
 
 @Composable
 fun ProcessTableHeader(
-    columns: List<ColumnConfig>,
+    visibleColumns: List<SortColumn>,
     widths: Map<SortColumn, Dp>,
     sortColumn: SortColumn, sortAscending: Boolean,
     totalCpuPct: Float, totalMemPct: Float,
@@ -97,19 +103,19 @@ fun ProcessTableHeader(
     onSort: (SortColumn) -> Unit
 ) {
     Row(Modifier.height(50.dp)) {
-        columns.filter { it.visible }.forEach { column ->
+        visibleColumns.forEach { column ->
             HeaderCell(
-                label       = columnLabel(column.id),
-                subtitle    = headerSubtitle(column.id, totalCpuPct, totalMemPct),
-                modifier    = Modifier.width(widths[column.id] ?: defaultColumnWidth(column.id)),
-                column      = column.id,
-                sortColumn  = sortColumn,
+                label         = column.label,
+                subtitle      = headerSubtitle(column, totalCpuPct, totalMemPct),
+                modifier      = Modifier.width(widths[column] ?: column.defaultWidth),
+                column        = column,
+                sortColumn    = sortColumn,
                 sortAscending = sortAscending,
-                onSort      = onSort
+                onSort        = onSort
             )
             VerticalResizeHandle(
-                onResize = { delta -> onResize(column.id, delta) },
-                onTap = { onSort(column.id) }
+                onResize = { delta -> onResize(column, delta) },
+                onTap = { onSort(column) }
             )
         }
     }
@@ -197,10 +203,9 @@ private fun SortArrow(ascending: Boolean) {
 @Composable
 fun ProcessRow(
     process: ProcessItem,
-    columns: List<ColumnConfig>,
+    visibleColumns: List<SortColumn>,
     widths: Map<SortColumn, Dp>,
     isSelected: Boolean,
-    isHovered: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
     isHeader: Boolean = false,
@@ -208,26 +213,33 @@ fun ProcessRow(
     isExpanded: Boolean = false,
     onExpandToggle: () -> Unit = {},
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
+
     Row(
         modifier = modifier
             .background(
                 when {
                     isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                    isHovered -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f) // Your hover effect!
-                    else -> Color.Transparent
+                    isHovered  -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                    else       -> Color.Transparent
                 }
             )
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick
+            )
             .height(32.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        columns.filter { it.visible }.forEach { column ->
-            val width = widths[column.id] ?: defaultColumnWidth(column.id)
-            when (column.id) {
-                SortColumn.NAME -> ProcessNameCell(process, width, isHeader, isSubProcess, isExpanded, onExpandToggle)
-                SortColumn.MEMORY -> HeatCell(process.memoryMb, 512f, "%.0f MB".format(process.memoryMb), Modifier.width(width))
-                SortColumn.CPU -> HeatCell(process.cpuPercent, 100f, "%.1f%%".format(process.cpuPercent), Modifier.width(width))
-                SortColumn.STATE -> ProcessStateCell(process, width)
+        visibleColumns.forEach { column ->
+            val width = widths[column] ?: column.defaultWidth
+            when (column) {
+                SortColumn.NAME    -> ProcessNameCell(process, width, isHeader, isSubProcess, isExpanded, onExpandToggle)
+                SortColumn.MEMORY  -> HeatCell(process.memoryMb, 512f, "%.0f MB".format(process.memoryMb), Modifier.width(width))
+                SortColumn.CPU     -> HeatCell(process.cpuPercent, 100f, "%.1f%%".format(process.cpuPercent), Modifier.width(width))
+                SortColumn.STATE   -> ProcessStateCell(process, width)
                 SortColumn.THREADS -> DataCell(process.threads.toString(), Modifier.width(width))
             }
             VerticalDivider()
@@ -302,32 +314,9 @@ private fun ProcessStateCell(process: ProcessItem, width: Dp) {
 @Composable
 fun HeatCell(value: Float, max: Float, text: String, modifier: Modifier) {
     val ratio = (value / max).coerceIn(0f, 1f)
-
-    // 1. Define base colors (using Material colors for better UI fit)
-    // Applying 0.4f alpha so the text on top of the background remains readable
-    val transparentYellow = Color(0xFFFFEB3B).copy(alpha = 0f) // Prevents muddy/gray transitions
-    val yellow = Color(0xFFFFEB3B).copy(alpha = 0.4f)
-    val orange = Color(0xFFFF9800).copy(alpha = 0.4f)
-    val red = Color(0xFFF44336).copy(alpha = 0.4f)
-
-    // 2. Multi-stop interpolation based on the ratio (0.0 to 1.0)
-    val tint = when {
-        ratio <= 0.33f -> {
-            // 0% to 33% -> Transparent to Yellow
-            val segmentRatio = ratio / 0.33f
-            lerp(transparentYellow, yellow, segmentRatio)
-        }
-        ratio <= 0.66f -> {
-            // 33% to 66% -> Yellow to Orange
-            val segmentRatio = (ratio - 0.33f) / 0.33f
-            lerp(yellow, orange, segmentRatio)
-        }
-        else -> {
-            // 66% to 100% -> Orange to Red
-            val segmentRatio = (ratio - 0.66f) / 0.34f
-            lerp(orange, red, segmentRatio)
-        }
-    }
+    val scaled = ratio * HEAT_STOPS.lastIndex
+    val idx = scaled.toInt().coerceAtMost(HEAT_STOPS.lastIndex - 1)
+    val tint = lerp(HEAT_STOPS[idx], HEAT_STOPS[idx + 1], scaled - idx)
 
     Box(
         modifier = modifier
@@ -435,7 +424,7 @@ fun VerticalResizeHandle(
 fun CategoryHeader(
     text: String,
     count: Int,
-    columns: List<ColumnConfig>,
+    visibleColumns: List<SortColumn>,
     widths: Map<SortColumn, Dp>
 ) {
     Row(
@@ -444,10 +433,9 @@ fun CategoryHeader(
             .height(32.dp), // Match the height of ProcessRow for consistency
         verticalAlignment = Alignment.CenterVertically
     ) {
-        columns.filter { it.visible }.forEach { column ->
-            val width = widths[column.id] ?: defaultColumnWidth(column.id)
-            if (column.id == SortColumn.NAME) {
-                // First Column (Name)
+        visibleColumns.forEach { column ->
+            val width = widths[column] ?: column.defaultWidth
+            if (column == SortColumn.NAME) {
                 Row(
                     modifier = Modifier.width(width).padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -463,7 +451,6 @@ fun CategoryHeader(
                     )
                 }
             } else {
-                // Empty cell, keeps the columns aligned with ProcessRow
                 Box(modifier = Modifier.width(width))
             }
             VerticalDivider()

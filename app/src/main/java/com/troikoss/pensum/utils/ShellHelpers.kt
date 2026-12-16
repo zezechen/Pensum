@@ -14,15 +14,17 @@ private data class SysStat(val total: Long, val idle: Long)
 private data class PidStat(val utimeStime: Long, val state: String, val threads: Int)
 private data class SystemSnapshot(val sysStat: SysStat?, val pidStats: Map<Int, PidStat>)
 
-fun shellExec(cmd: String): String = try {
-    val method = Shizuku::class.java.getDeclaredMethod(
+private val shizukuNewProcess by lazy {
+    Shizuku::class.java.getDeclaredMethod(
         "newProcess",
         Array<String>::class.java,
         Array<String>::class.java,
         String::class.java
-    )
-    method.isAccessible = true
-    val process = method.invoke(null, arrayOf("sh", "-c", cmd), null, null) as Process
+    ).apply { isAccessible = true }
+}
+
+fun shellExec(cmd: String): String = try {
+    val process = shizukuNewProcess.invoke(null, arrayOf("sh", "-c", cmd), null, null) as Process
     val out = process.inputStream.bufferedReader().readText()
     process.errorStream.bufferedReader().readText() // drain stderr to prevent blocking
     process.waitFor()
@@ -99,22 +101,16 @@ suspend fun fetchProcesses(context: Context): Pair<List<ProcessItem>, Float> =
             val psOut = shellExec("ps -A -o PID,RSS,NAME 2>/dev/null || ps -A")
             val lines = psOut.lines().filter { it.isNotBlank() }
 
-            val entries = if (lines.firstOrNull()?.trimStart()?.startsWith("PID", ignoreCase = true) == true) {
-                lines.drop(1).mapNotNull { line ->
-                    val p = line.trim().split("\\s+".toRegex())
-                    if (p.size < 3) return@mapNotNull null
-                    val pid = p[0].toIntOrNull() ?: return@mapNotNull null
-                    val rss = p[1].toLongOrNull() ?: 0L
-                    Triple(pid, rss, p[2])
-                }
-            } else {
-                lines.drop(1).mapNotNull { line ->
-                    val p = line.trim().split("\\s+".toRegex())
-                    if (p.size < 9) return@mapNotNull null
-                    val pid = p[1].toIntOrNull() ?: return@mapNotNull null
-                    val rss = p[4].toLongOrNull() ?: 0L
-                    Triple(pid, rss, p.last())
-                }
+            val hasShortHeader = lines.firstOrNull()?.trimStart()?.startsWith("PID", ignoreCase = true) == true
+            val minCols = if (hasShortHeader) 3 else 9
+            val pidIdx = if (hasShortHeader) 0 else 1
+            val rssIdx = if (hasShortHeader) 1 else 4
+            val entries = lines.drop(1).mapNotNull { line ->
+                val p = line.trim().split("\\s+".toRegex())
+                if (p.size < minCols) return@mapNotNull null
+                val pid = p[pidIdx].toIntOrNull() ?: return@mapNotNull null
+                val rss = p[rssIdx].toLongOrNull() ?: 0L
+                Triple(pid, rss, if (hasShortHeader) p[2] else p.last())
             }
 
             // --- MISSING SNAPSHOT VARIABLES FIXED HERE ---
@@ -181,7 +177,6 @@ suspend fun fetchProcesses(context: Context): Pair<List<ProcessItem>, Float> =
                     memoryMb    = memoryMb,
                     isRecentTask = isRecent,
                     isSystem = isSystemProcess,
-                    isForeground = isForeground,
                     uid = currentUid
                 )
             }

@@ -1,6 +1,5 @@
 package com.troikoss.pensum.ui
 
-import android.content.pm.PackageManager
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,77 +14,61 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.PointerType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.troikoss.pensum.utils.ProcessItem
 import com.troikoss.pensum.utils.SortColumn
 import com.troikoss.pensum.utils.fetchProcesses
 import com.troikoss.pensum.utils.loadColumns
+import com.troikoss.pensum.utils.loadSortState
 import com.troikoss.pensum.utils.processListGestures
 import com.troikoss.pensum.utils.saveColumns
+import com.troikoss.pensum.utils.saveSortState
 import com.troikoss.pensum.utils.shellExec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import rikka.shizuku.Shizuku
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TaskManager() {
+fun TaskManager(shizukuReady: Boolean) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    var searchQuery    by remember { mutableStateOf("") }
-    var sortColumn     by remember { mutableStateOf(SortColumn.NAME) }
-    var sortAscending  by remember { mutableStateOf(true) }
-    var selectedPid by remember { mutableStateOf<Int?>(null) }
+    var searchQuery   by remember { mutableStateOf("") }
+    val initialSort   = remember { loadSortState(context) }
+    var sortColumn    by remember { mutableStateOf(initialSort.first) }
+    var sortAscending by remember { mutableStateOf(initialSort.second) }
+    var selectedPid   by remember { mutableStateOf<Int?>(null) }
     val focusRequester = remember { FocusRequester() }
-    var processes      by remember { mutableStateOf<List<ProcessItem>>(emptyList()) }
-    var isLoading      by remember { mutableStateOf(true) }
-    var shizukuReady   by remember { mutableStateOf(
-        Shizuku.pingBinder() &&
-                Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-    )}
+    var processes     by remember { mutableStateOf<List<ProcessItem>>(emptyList()) }
+    var isLoading     by remember { mutableStateOf(true) }
+
+    fun updateSort(col: SortColumn, asc: Boolean) {
+        sortColumn = col
+        sortAscending = asc
+        saveSortState(context, col, asc)
+    }
 
     var columns        by remember { mutableStateOf(loadColumns(context)) }
+    val visibleColumns = remember(columns) { columns.filter { it.visible }.map { it.id } }
     var showColumnMenu by remember { mutableStateOf(false) }
     val widths = remember {
         mutableStateMapOf<SortColumn, Dp>().apply {
-            SortColumn.entries.forEach { put(it, defaultColumnWidth(it)) }
+            SortColumn.entries.forEach { put(it, it.defaultWidth) }
         }
     }
 
     // If the column currently used for sorting is hidden, fall back to sorting by Name
-    LaunchedEffect(columns) {
-        if (columns.none { it.visible && it.id == sortColumn }) {
-            sortColumn = SortColumn.NAME
-            sortAscending = true
+    LaunchedEffect(visibleColumns) {
+        if (sortColumn !in visibleColumns) {
+            updateSort(SortColumn.NAME, true)
         }
     }
 
-    var mousePosition by remember { mutableStateOf<Offset?>(null) }
-    val itemPositions = remember { mutableStateMapOf<Int, Rect>() }
-    var containerCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val lazyListState = rememberLazyListState()
-    // Re-check whenever Shizuku binder state changes
-    DisposableEffect(Unit) {
-        val listener = Shizuku.OnBinderReceivedListener {
-            shizukuReady = Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-        }
-        Shizuku.addBinderReceivedListenerSticky(listener)
-        onDispose { Shizuku.removeBinderReceivedListener(listener) }
-    }
-
     var memPercent by remember { mutableStateOf(0f) }
 
     LaunchedEffect(shizukuReady) {
@@ -234,15 +217,10 @@ fun TaskManager() {
                 }
                 else -> {
                     val scrollState = rememberScrollState()
-
-                    val configuration = LocalConfiguration.current
-                    val screenWidth = configuration.screenWidthDp.dp
-
-                    val visibleColumns = columns.filter { it.visible }
+                    val screenWidth = LocalConfiguration.current.screenWidthDp.dp
                     val tableWidth = (
-                        visibleColumns.sumOf {
-                            (widths[it.id] ?: defaultColumnWidth(it.id)).value.toDouble()
-                        } + visibleColumns.size
+                        visibleColumns.sumOf { (widths[it] ?: it.defaultWidth).value.toDouble() } +
+                            visibleColumns.size
                         ).toFloat()
                     val dividerWidth = maxOf(screenWidth, tableWidth.dp)
 
@@ -260,43 +238,25 @@ fun TaskManager() {
                                 focusRequester = focusRequester,
                                 onEndTask = endSelectedTask
                             )
-                            // 1. Get container coordinates
-                            .onGloballyPositioned { containerCoordinates = it }
-                            // 2. Track global mouse position
-                            .pointerInput(Unit) {
-                                awaitPointerEventScope {
-                                    while (true) {
-                                        val event = awaitPointerEvent()
-                                        val firstChange = event.changes.firstOrNull() ?: continue
-                                        if (firstChange.type == PointerType.Mouse) {
-                                            if (event.type == PointerEventType.Move || event.type == PointerEventType.Enter) {
-                                                mousePosition = firstChange.position
-                                            } else if (event.type == PointerEventType.Exit) {
-                                                mousePosition = null
-                                            }
-                                        }
-                                    }
-                                }
-                            }
                     ) {
                         ProcessTableHeader(
-                            columns       = columns,
-                            widths        = widths,
-                            sortColumn    = sortColumn,
-                            sortAscending = sortAscending,
-                            totalCpuPct   = totalCpu,
-                            totalMemPct   = memPercent,
+                            visibleColumns = visibleColumns,
+                            widths         = widths,
+                            sortColumn     = sortColumn,
+                            sortAscending  = sortAscending,
+                            totalCpuPct    = totalCpu,
+                            totalMemPct    = memPercent,
                             onResize = { col, delta ->
-                                val current = widths[col] ?: defaultColumnWidth(col)
-                                widths[col] = (current + delta).coerceAtLeast(columnMinWidth(col))
+                                val current = widths[col] ?: col.defaultWidth
+                                widths[col] = (current + delta).coerceAtLeast(col.minWidth)
                             },
                             onSort = { col ->
-                                if (sortColumn == col) {
-                                    sortAscending = !sortAscending
-                                } else {
-                                    sortColumn = col
-                                    sortAscending = defaultSortAscending(col)
+                                val asc = when {
+                                    col == SortColumn.CPU || col == SortColumn.MEMORY -> false
+                                    sortColumn == col -> !sortAscending
+                                    else -> defaultSortAscending(col)
                                 }
+                                updateSort(col, asc)
                                 coroutineScope.launch { lazyListState.scrollToItem(0) }
                             }
                         )
@@ -309,7 +269,7 @@ fun TaskManager() {
                                     CategoryHeader(
                                         text = category,
                                         count = groups.size,
-                                        columns = columns,
+                                        visibleColumns = visibleColumns,
                                         widths = widths
                                     )
                                 }
@@ -320,20 +280,11 @@ fun TaskManager() {
                                     val summary = group.summary
 
                                     this@LazyColumn.item(key = "group_${category}_${group.groupKey}") {
-                                        var itemRect by remember { mutableStateOf<Rect?>(null) }
-                                        val isHovered by remember(processes) {
-                                            derivedStateOf {
-                                                lazyListState.firstVisibleItemScrollOffset
-                                                val currentRect = itemRect
-                                                val mouse = mousePosition
-                                                if (mouse != null && currentRect != null) currentRect.contains(mouse) else false
-                                            }
-                                        }
-
                                         ProcessRow(
                                             process = summary,
+                                            visibleColumns = visibleColumns,
+                                            widths = widths,
                                             isSelected = selectedPid == summary.pid,
-                                            isHovered = isHovered,
                                             isHeader = isMultiProcess,
                                             isExpanded = isExpanded,
                                             onExpandToggle = {
@@ -343,21 +294,11 @@ fun TaskManager() {
                                                     expandedGroups.value + group.groupKey
                                                 }
                                             },
-                                            modifier = Modifier.onGloballyPositioned { coords ->
-                                                containerCoordinates?.let { parent ->
-                                                    if (coords.isAttached && parent.isAttached) {
-                                                        itemRect = parent.localBoundingBoxOf(coords)
-                                                    }
-                                                }
-                                            },
-                                            columns = columns,
-                                            widths = widths,
                                             onClick = {
                                                 selectedPid = if (selectedPid == summary.pid) null else summary.pid
                                                 focusRequester.requestFocus()
                                             }
                                         )
-
                                         HorizontalDivider(
                                             thickness = 0.5.dp,
                                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
@@ -366,36 +307,17 @@ fun TaskManager() {
 
                                     if (isMultiProcess && isExpanded) {
                                         this@LazyColumn.items(group.members, key = { "sub_${it.pid}" }) { subProcess ->
-                                            var itemRect by remember { mutableStateOf<Rect?>(null) }
-                                            val isHovered by remember(processes) {
-                                                derivedStateOf {
-                                                    lazyListState.firstVisibleItemScrollOffset
-                                                    val currentRect = itemRect
-                                                    val mouse = mousePosition
-                                                    if (mouse != null && currentRect != null) currentRect.contains(mouse) else false
-                                                }
-                                            }
-
                                             ProcessRow(
                                                 process = subProcess,
-                                                isSelected = selectedPid == subProcess.pid,
-                                                isHovered = isHovered,
-                                                isSubProcess = true, // New param for Indentation
-                                                modifier = Modifier.onGloballyPositioned { coords ->
-                                                    containerCoordinates?.let { parent ->
-                                                        if (coords.isAttached && parent.isAttached) {
-                                                            itemRect = parent.localBoundingBoxOf(coords)
-                                                        }
-                                                    }
-                                                },
-                                                columns = columns,
+                                                visibleColumns = visibleColumns,
                                                 widths = widths,
+                                                isSelected = selectedPid == subProcess.pid,
+                                                isSubProcess = true,
                                                 onClick = {
                                                     selectedPid = if (selectedPid == subProcess.pid) null else subProcess.pid
                                                     focusRequester.requestFocus()
                                                 }
                                             )
-
                                             HorizontalDivider(
                                                 thickness = 0.5.dp,
                                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
