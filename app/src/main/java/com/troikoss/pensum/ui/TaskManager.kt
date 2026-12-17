@@ -98,26 +98,30 @@ fun TaskManager(shizukuReady: Boolean) {
         val comparator = Comparator<ProcessItem> { a, b ->
             compareProcesses(a, b, sortColumn, sortAscending)
         }
-        val byCategory = processes
-            .filter { it.name.contains(searchQuery, ignoreCase = true) }
-            .groupBy(::categoryOf)
+        val filtered = processes.filter { it.name.contains(searchQuery, ignoreCase = true) }
 
-        CATEGORY_ORDER.mapNotNull { category ->
-            val itemsInCategory = byCategory[category] ?: return@mapNotNull null
-            val groups = itemsInCategory
-                .groupBy { if (it.uid >= 0) it.uid else -it.pid }
-                .map { (groupKey, procs) ->
-                    val sortedMembers = procs.sortedWith(comparator)
-                    val main = procs.maxByOrNull { it.memoryMb } ?: procs.first()
-                    val summary = if (procs.size == 1) main else main.copy(
-                        cpuPercent = procs.sumOf { it.cpuPercent.toDouble() }.toFloat(),
-                        memoryMb = procs.sumOf { it.memoryMb.toDouble() }.toFloat(),
-                        threads = procs.sumOf { it.threads }
-                    )
-                    ProcessGroup(groupKey, summary, sortedMembers)
-                }
-                .sortedWith(compareBy(comparator) { it.summary })
-            category to groups
+        fun buildGroups(items: List<ProcessItem>): List<ProcessGroup> = items
+            .groupBy { if (it.uid >= 0) it.uid else -it.pid }
+            .map { (groupKey, procs) ->
+                val sortedMembers = procs.sortedWith(comparator)
+                val main = procs.maxByOrNull { it.memoryMb } ?: procs.first()
+                val summary = if (procs.size == 1) main else main.copy(
+                    cpuPercent = procs.sumOf { it.cpuPercent.toDouble() }.toFloat(),
+                    memoryMb = procs.sumOf { it.memoryMb.toDouble() }.toFloat(),
+                    threads = procs.sumOf { it.threads }
+                )
+                ProcessGroup(groupKey, summary, sortedMembers)
+            }
+            .sortedWith(compareBy(comparator) { it.summary })
+
+        if (sortColumn == SortColumn.NAME) {
+            val byCategory = filtered.groupBy(::categoryOf)
+            CATEGORY_ORDER.mapNotNull { category ->
+                val itemsInCategory = byCategory[category] ?: return@mapNotNull null
+                category to buildGroups(itemsInCategory)
+            }
+        } else {
+            listOf("" to buildGroups(filtered))
         }
     }
 
@@ -265,13 +269,15 @@ fun TaskManager(shizukuReady: Boolean) {
 
                         LazyColumn(state = lazyListState) {
                             categorizedGroups.forEach { (category, groups) ->
-                                this@LazyColumn.item(key = category) {
-                                    CategoryHeader(
-                                        text = category,
-                                        count = groups.size,
-                                        visibleColumns = visibleColumns,
-                                        widths = widths
-                                    )
+                                if (category.isNotEmpty()) {
+                                    this@LazyColumn.item(key = category) {
+                                        CategoryHeader(
+                                            text = category,
+                                            count = groups.size,
+                                            visibleColumns = visibleColumns,
+                                            widths = widths
+                                        )
+                                    }
                                 }
 
                                 groups.forEach { group ->
